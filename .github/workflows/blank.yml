@@ -27,19 +27,27 @@ jobs:
           sudo apt-get install -y unzip
           mkdir source
           unzip -q well.zip -d source
-          echo "Isi hasil ekstrak:"
-          find source -maxdepth 4 -type f | head -100
 
       - name: Find Gradle project
         id: locate
         run: |
           FILE=$(find source -type f \( -name settings.gradle -o -name settings.gradle.kts \) -print -quit)
           if [ -z "$FILE" ]; then
-            echo "settings.gradle tidak ditemukan!"
+            echo "Gradle project not found"
             exit 1
           fi
           DIR=$(dirname "$FILE")
           echo "project_dir=$DIR" >> "$GITHUB_OUTPUT"
+
+      - name: Enable AndroidX
+        working-directory: ${{ steps.locate.outputs.project_dir }}
+        run: |
+          touch gradle.properties
+          if grep -q '^android.useAndroidX=' gradle.properties; then
+            sed -i 's/^android.useAndroidX=.*/android.useAndroidX=true/' gradle.properties
+          else
+            echo 'android.useAndroidX=true' >> gradle.properties
+          fi
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
