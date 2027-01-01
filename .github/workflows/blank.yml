@@ -12,54 +12,103 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout
+      # 1. Ambil repository
+      - name: Checkout Repository
         uses: actions/checkout@v4
 
+      # 2. Siapkan Java
       - name: Setup Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      - name: Extract Android source
+      # 3. Ekstrak source Android
+      - name: Extract Android Source
         run: |
           sudo apt-get update
           sudo apt-get install -y unzip
-          mkdir source
-          unzip -q well.zip -d source
+          mkdir -p source
+          unzip -oq well.zip -d source
 
-      - name: Find Gradle project
+      # 4. Cari folder proyek Gradle
+      - name: Find Gradle Project
         id: locate
         run: |
-          FILE=$(find source -type f \( -name settings.gradle -o -name settings.gradle.kts \) -print -quit)
+          FILE=$(find source -type f \
+            \( -name settings.gradle -o -name settings.gradle.kts \) \
+            -print -quit)
+
           if [ -z "$FILE" ]; then
-            echo "Gradle project not found"
+            echo "Gradle project tidak ditemukan!"
+            find source -maxdepth 4 -type f
             exit 1
           fi
+
           DIR=$(dirname "$FILE")
           echo "project_dir=$DIR" >> "$GITHUB_OUTPUT"
+          echo "Project ditemukan: $DIR"
 
+      # 5. Aktifkan AndroidX
       - name: Enable AndroidX
         working-directory: ${{ steps.locate.outputs.project_dir }}
         run: |
           touch gradle.properties
+
           if grep -q '^android.useAndroidX=' gradle.properties; then
             sed -i 's/^android.useAndroidX=.*/android.useAndroidX=true/' gradle.properties
           else
             echo 'android.useAndroidX=true' >> gradle.properties
           fi
 
+      # 6. Perbaiki AndroidManifest
+      - name: Fix Missing Android Resources
+        working-directory: ${{ steps.locate.outputs.project_dir }}
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          manifest = Path("app/src/main/AndroidManifest.xml")
+
+          if not manifest.exists():
+              raise SystemExit("AndroidManifest.xml tidak ditemukan")
+
+          content = manifest.read_text()
+
+          content = content.replace(
+              '@style/Theme.Material3.DayNight.NoActionBar',
+              '@android:style/Theme.Material.Light.NoActionBar'
+          )
+
+          content = re.sub(
+              r'\s+android:icon="@mipmap/ic_launcher"',
+              '',
+              content
+          )
+
+          manifest.write_text(content)
+
+          print("AndroidManifest berhasil diperbaiki.")
+          PY
+
+      # 7. Setup Gradle
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.2'
 
-      - name: Build APK
+      # 8. Build APK
+      - name: Build Debug APK
         working-directory: ${{ steps.locate.outputs.project_dir }}
-        run: gradle assembleDebug
+        run: |
+          gradle assembleDebug --stacktrace
 
+      # 9. Cari dan upload APK
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: KasirApp-APK
           path: ${{ steps.locate.outputs.project_dir }}/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 7
