@@ -16,7 +16,7 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      # 2. Siapkan Java
+      # 2. Siapkan Java 17
       - name: Setup Java
         uses: actions/setup-java@v4
         with:
@@ -31,7 +31,7 @@ jobs:
           mkdir -p source
           unzip -oq well.zip -d source
 
-      # 4. Cari folder proyek Gradle
+      # 4. Cari proyek Gradle
       - name: Find Gradle Project
         id: locate
         run: |
@@ -41,13 +41,14 @@ jobs:
 
           if [ -z "$FILE" ]; then
             echo "Gradle project tidak ditemukan!"
-            find source -maxdepth 4 -type f
+            find source -maxdepth 5 -type f
             exit 1
           fi
 
           DIR=$(dirname "$FILE")
           echo "project_dir=$DIR" >> "$GITHUB_OUTPUT"
-          echo "Project ditemukan: $DIR"
+
+          echo "Proyek ditemukan: $DIR"
 
       # 5. Aktifkan AndroidX
       - name: Enable AndroidX
@@ -62,7 +63,7 @@ jobs:
           fi
 
       # 6. Perbaiki AndroidManifest
-      - name: Fix Missing Android Resources
+      - name: Fix Android Resources
         working-directory: ${{ steps.locate.outputs.project_dir }}
         run: |
           python3 - <<'PY'
@@ -76,11 +77,13 @@ jobs:
 
           content = manifest.read_text()
 
+          # Gunakan tema Android bawaan
           content = content.replace(
               '@style/Theme.Material3.DayNight.NoActionBar',
               '@android:style/Theme.Material.Light.NoActionBar'
           )
 
+          # Hapus ikon yang belum tersedia
           content = re.sub(
               r'\s+android:icon="@mipmap/ic_launcher"',
               '',
@@ -89,7 +92,7 @@ jobs:
 
           manifest.write_text(content)
 
-          print("AndroidManifest berhasil diperbaiki.")
+          print("AndroidManifest berhasil diperbaiki")
           PY
 
       # 7. Setup Gradle
@@ -98,14 +101,38 @@ jobs:
         with:
           gradle-version: '8.2'
 
-      # 8. Build APK
+      # 8. Build APK dan simpan log
       - name: Build Debug APK
         working-directory: ${{ steps.locate.outputs.project_dir }}
+        shell: bash
         run: |
-          gradle assembleDebug --stacktrace
+          set +e
 
-      # 9. Cari dan upload APK
+          gradle assembleDebug \
+            --no-daemon \
+            --console=plain \
+            --stacktrace \
+            2>&1 | tee build-log.txt
+
+          BUILD_STATUS=${PIPESTATUS[0]}
+
+          echo "Build exit code: $BUILD_STATUS"
+
+          exit "$BUILD_STATUS"
+
+      # 9. Upload log jika build gagal
+      - name: Upload Build Log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: KasirApp-Build-Log
+          path: ${{ steps.locate.outputs.project_dir }}/build-log.txt
+          if-no-files-found: ignore
+          retention-days: 7
+
+      # 10. Upload APK jika berhasil
       - name: Upload APK
+        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: KasirApp-APK
